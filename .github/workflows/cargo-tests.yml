@@ -474,6 +474,7 @@ jobs:
           fi
           if [ "$(basename "$td")" = "target" ]; then
             to="$(dirname "$td")"
+            mkdir -p "$to"   # nextest's --extract-to must exist: a build's target under a directory this pod lacks
           else
             to="$RUNNER_TEMP/cargo-tests-extract"
             mkdir -p "$to" "$(dirname "$td")"

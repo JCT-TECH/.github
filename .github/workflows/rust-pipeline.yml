@@ -185,7 +185,11 @@ on:
           pipeline composes: the archive build, its doc tests, and the
           structured lanes that build themselves (e.g.
           `CARGO_PROFILE_DEV_DEBUG=line-tables-only`). A legacy `command`
-          is run as written, without them.
+          is run as written, without them. Without a `CARGO_TARGET_DIR`
+          here or in the job's environment, an archive build whose target
+          directory is inside the checkout builds in
+          `$RUNNER_TEMP/target` instead: the Kubernetes no-volume hook
+          copies the checkout back after every step (jcttech/trading#1801).
       cargo-tests-build-wrapper:
         type: string
         default: ''
@@ -864,6 +868,25 @@ jobs:
             [ -n "$CT_BUILD_JOBS" ] && echo "CARGO_BUILD_JOBS=$CT_BUILD_JOBS"
             printf '%s\n' "$CT_BUILD_ENV" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e '/^$/d' -e '/^#/d'
           } | tee -a "$GITHUB_ENV"
+          # The build's target directory goes out of the checkout unless the
+          # caller placed it (jcttech/trading#1801). The runners' Kubernetes
+          # no-volume hook (runner-container-hooks 0.9.0, in runner images
+          # from 2.339.0) copies the whole checkout from the job pod back to
+          # the runner pod after every script step. A target directory there
+          # is tens of GB per copy and minutes per step, and a copy that
+          # loses the job pod loses the step's outputs with it (the archive
+          # list: every lane fails). The hook doesn't copy `$RUNNER_TEMP`
+          # back. The lanes extract the archive at the build's path (the
+          # `target-dir` output), so they follow it.
+          if [ -z "${CARGO_TARGET_DIR:-}" ] && ! grep -q '^[[:space:]]*CARGO_TARGET_DIR=' <<<"$CT_BUILD_ENV"; then
+            td="$(cargo metadata --no-deps --format-version 1 --manifest-path "$GITHUB_WORKSPACE/$CT_MANIFEST" 2>/dev/null | jq -r .target_directory)" || td=""
+            case "$td" in
+              "$GITHUB_WORKSPACE"/*)
+                echo "CARGO_TARGET_DIR=$RUNNER_TEMP/target" | tee -a "$GITHUB_ENV"
+                echo "The build's target directory was $td, inside the checkout; it builds in $RUNNER_TEMP/target instead (CARGO_TARGET_DIR in cargo-tests-build-env chooses another)."
+                ;;
+            esac
+          fi
 
       # ── The shared archive directory (cargo-tests-archive-dir) ────────
       # Checks it's on a mounted volume and writable here, sweeps run
